@@ -40,3 +40,9 @@ Open **SSH Sessions → … → Export Hosts to JSON** to save a UTF-8 file. On 
 Ports may be numbers or strings from 1 to 65535. Omit the port or use an empty string for SSH defaults. Import checks every entry before saving and skips repeated target and port pairs. A blank port stays distinct from an explicit port 22. Import never opens a connection.
 
 The file contains plaintext usernames, destinations and ports. Keep it private. SSH keys, passwords, OpenSSH config, and running terminals are excluded. Set up aliases separately on the destination computer.
+
+## Download a build
+
+[Build VSIX](https://github.com/nognight/vscode-ssh-sessions/actions/workflows/build-vsix.yml) runs tests and packages the extension on pushes to main and pull requests targeting main. You can also select **Run workflow** on that page.
+
+Sign in to GitHub, open a successful run on main, and download **ssh-sessions-vsix** under **Artifacts**. Extract the ZIP and select the versioned VSIX in VS Code using **Extensions: Install from VSIX**.

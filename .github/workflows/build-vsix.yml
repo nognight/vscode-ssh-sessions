@@ -1,0 +1,33 @@
+name: Build VSIX
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Test extension
+        run: node --test
+      - name: Package extension
+        run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license
+      - name: Upload VSIX
+        uses: actions/upload-artifact@v6
+        with:
+          name: ssh-sessions-vsix
+          path: '*.vsix'
+          if-no-files-found: error

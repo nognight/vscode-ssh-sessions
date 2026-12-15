@@ -1,2 +1,5 @@
 .vscode/**
 *.test.js
+.github/**
+.gitignore
+*.vsix
