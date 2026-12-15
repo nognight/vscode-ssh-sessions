@@ -2,7 +2,7 @@
   "name": "ssh-sessions",
   "displayName": "SSH Sessions",
   "publisher": "local-tools",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Save SSH hosts and manage integrated SSH terminals from Explorer.",
   "engines": {
     "vscode": "^1.85.0"
@@ -74,6 +74,16 @@
         "category": "SSH Sessions",
         "title": "Download File via SCP…",
         "icon": "$(download)"
+      },
+      {
+        "command": "sshSessions.import",
+        "title": "Import Hosts from JSON…",
+        "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.export",
+        "title": "Export Hosts to JSON…",
+        "category": "SSH Sessions"
       }
     ],
     "menus": {
@@ -87,6 +97,16 @@
           "command": "sshSessions.quick",
           "when": "view == sshSessions",
           "group": "navigation"
+        },
+        {
+          "command": "sshSessions.import",
+          "when": "view == sshSessions",
+          "group": "configuration@1"
+        },
+        {
+          "command": "sshSessions.export",
+          "when": "view == sshSessions",
+          "group": "configuration@2"
         }
       ],
       "view/item/context": [
@@ -168,7 +188,7 @@
     "viewsWelcome": [
       {
         "view": "sshSessions",
-        "contents": "Save an SSH host or connect once.\n[Add Host](command:sshSessions.add)\n[Quick Connect](command:sshSessions.quick)"
+        "contents": "Save an SSH host or connect once.\n[Add Host](command:sshSessions.add)\n[Quick Connect](command:sshSessions.quick)\n[Import Hosts from JSON](command:sshSessions.import)"
       }
     ]
   }

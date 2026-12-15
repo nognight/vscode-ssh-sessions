@@ -91,3 +91,51 @@ test('OpenSSH local round trip', {skip:!fs.existsSync(server)}, t => {
   }
   assert.equal(fs.readFileSync(dir+'/out file','utf8'),'test content')
 })
+
+test('JSON commands round trip saved fields, merge duplicates and reject invalid files atomically', async () => {
+  const file = {fsPath:'/tmp/ssh-sessions.json'}
+  let bytes, error, message
+  api.Uri = {file: () => file}
+  api.window.showOpenDialog = () => [file]
+  api.window.showSaveDialog = () => file
+  api.window.showInformationMessage = text => { message = text }
+  api.window.showErrorMessage = text => { error = text }
+  api.workspace = {fs: {
+    writeFile: (uri, data) => { bytes = data },
+    readFile: () => bytes
+  }}
+  const saved = [{target:'work',port:''},{target:'alice@::1',port:'2222'}]
+  const db = new Map([['hosts',saved.map(h => ({...h, extra:'private'}))]])
+  ext.activate({subscriptions:[],globalState:{
+    get:key=>db.get(key), update:(key,value)=>db.set(key,value)
+  }})
+  await actions.export()
+  assert.deepEqual(JSON.parse(bytes.toString()),{version:1,hosts:saved})
+  db.set('hosts',[])
+  await actions.import()
+  assert.deepEqual(db.get('hosts'),saved)
+  bytes = Buffer.from(JSON.stringify({version:1,hosts:[
+    ...saved,{target:'work',port:22},{target:'work',port:'022'}
+  ]}))
+  await actions.import()
+  assert.match(message,/Imported 1 .*Skipped 3/)
+  const merged = [...saved,{target:'work',port:'22'}]
+  assert.deepEqual(db.get('hosts'),merged)
+  for (const bad of ['{','null','{"version":2,"hosts":[]}', ...[
+    null,{target:'-o'},{target:'test',port:65536},{target:'test',port:false},
+    {target:'test',password:'secret'}
+  ].map(entry=>JSON.stringify({version:1,hosts:[{target:'new'},entry]}))]) {
+    error = undefined
+    bytes = Buffer.from(bad)
+    await actions.import()
+    assert.match(error,/import failed/)
+    assert.deepEqual(db.get('hosts'),merged)
+  }
+  api.window.showOpenDialog = api.window.showSaveDialog = () => undefined
+  error = undefined
+  const previous = bytes
+  await actions.import()
+  await actions.export()
+  assert.equal(bytes,previous)
+  assert.equal(error,undefined)
+})

@@ -22,3 +22,21 @@ In a local VS Code window, right-click a saved host or open session in SSH Sessi
 Use an absolute path or a path relative to the remote login directory. Enter spaces literally without quotes. Remote paths support ASCII letters, digits, dots, slashes, underscores, spaces, @, + and hyphens, starting with a letter, digit, slash, dot or underscore. Folders and wildcard patterns are unsupported.
 
 Confirm the destination carefully. Transfers can overwrite existing files. Each transfer opens a separate terminal using the selected host and port. Authentication may be requested again. Press Ctrl+C to interrupt a transfer. An interrupted transfer may leave a partial file.
+
+## Import and export saved hosts
+
+Open **SSH Sessions → … → Export Hosts to JSON** to save a UTF-8 file. On another machine choose **Import Hosts from JSON** from the same menu. Both commands also appear in the Command Palette under **SSH Sessions**.
+
+```json
+{
+  "version": 1,
+  "hosts": [
+    { "target": "alice@example.com", "port": "2222" },
+    { "target": "work", "port": "" }
+  ]
+}
+```
+
+Ports may be numbers or strings from 1 to 65535. Omit the port or use an empty string for SSH defaults. Import checks every entry before saving and skips repeated target and port pairs. A blank port stays distinct from an explicit port 22. Import never opens a connection.
+
+The file contains plaintext usernames, destinations and ports. Keep it private. SSH keys, passwords, OpenSSH config, and running terminals are excluded. Set up aliases separately on the destination computer.

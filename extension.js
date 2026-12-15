@@ -80,6 +80,29 @@ async function transfer(host, upload) {
   }).show()
 }
 
+function parseHosts(bytes) {
+  let data
+  try {
+    data = JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, ''))
+  } catch {
+    throw Error('Invalid JSON. Choose a UTF-8 SSH Sessions export.')
+  }
+  if (data?.version !== 1 || !Array.isArray(data.hosts))
+    throw Error('Expected version 1 and a hosts array.')
+  return data.hosts.map((entry, index) => {
+    const invalid = reason => Error('Host ' + (index + 1) + ' — ' + reason)
+    if (!entry || typeof entry.target !== 'string' ||
+        Object.keys(entry).some(key => key !== 'target' && key !== 'port'))
+      throw invalid('Expected a target and optional port only.')
+    const {target, port = ''} = entry
+    if (typeof port !== 'string' && !Number.isInteger(port))
+      throw invalid('Invalid port type.')
+    const error = validate(target) || validatePort(String(port))
+    if (error) throw invalid(error)
+    return {target, port: String(port)}
+  })
+}
+
 function activate(context) {
   const changed = new vscode.EventEmitter()
   const sessions = new Map()
@@ -138,6 +161,48 @@ function activate(context) {
     refresh()
     terminal.show()
   }
+
+  const filters = {JSON: ['json']}
+  register('export', async () => {
+    try {
+      const defaultUri = vscode.Uri.file(require('path').join(require('os').homedir(), 'ssh-sessions.json'))
+      const file = await window.showSaveDialog({title: 'Export Hosts to JSON', defaultUri, filters})
+      if (!file) return
+      const saved = hosts().map(({target, port}) => ({target, port}))
+      const json = JSON.stringify({version: 1, hosts: saved}, null, 2)
+      await vscode.workspace.fs.writeFile(file, Buffer.from(json + '\n'))
+      window.showInformationMessage('Exported ' + saved.length + ' saved SSH hosts.')
+    } catch (error) {
+      window.showErrorMessage('SSH export failed. ' + error.message)
+    }
+  })
+
+  register('import', async () => {
+    try {
+      const files = await window.showOpenDialog({
+        title: 'Import Hosts from JSON', filters, canSelectMany: false, canSelectFolders: false
+      })
+      if (!files?.length) return
+      const incoming = parseHosts(await vscode.workspace.fs.readFile(files[0]))
+      const saved = hosts()
+      const key = ({target, port}) => target + ':' + (port ? Number(port) : '')
+      const seen = new Set(saved.map(key))
+      const additions = []
+      for (const host of incoming) {
+        if (seen.has(key(host))) continue
+        seen.add(key(host))
+        additions.push(host)
+      }
+      if (additions.length) {
+        await context.globalState.update('hosts', [...saved, ...additions])
+        refresh()
+      }
+      window.showInformationMessage('Imported ' + additions.length + ' SSH hosts. Skipped ' +
+        (incoming.length - additions.length) + ' duplicates.')
+    } catch (error) {
+      window.showErrorMessage('SSH import failed. ' + error.message)
+    }
+  })
 
   register('upload', ({host}) => transfer(host, true))
   register('download', ({host}) => transfer(host, false))
