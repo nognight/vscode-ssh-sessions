@@ -1,0 +1,24 @@
+# SSH Sessions
+
+Install the VSIX using **Extensions → … → Install from VSIX** in desktop VS Code 1.85 or later. Open a trusted local folder and expand **SSH Sessions** in Explorer. Check that `ssh -V` works on your PATH.
+
+- Choose **Add Host** to save a destination like `alice@server.example.com` or a Host alias from your SSH config. Leave the port blank to honor SSH config. Right-click a saved host to edit or remove it.
+- Hover over a saved host and click **New Session** to open an integrated terminal. Repeat to open another. **Quick Connect** skips saving.
+- Select an open row to focus its terminal. Type `exit` to log out or use **Close Session** to terminate the terminal.
+
+OpenSSH handles authentication, keys, and host verification. Verify new fingerprints with your administrator. Only destinations and ports are saved in VS Code profile storage. Open rows track terminals launched by this extension during this window session, including login prompts. They do not indicate verified connectivity. Terminals are transient across reloads. In remote windows the integrated terminal may run on the remote machine and use its SSH configuration.
+
+## Development
+
+Open this folder in VS Code and press F5. Run `node --test` for mocked API tests. Build with `npx @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license`.
+
+## SCP file transfers
+
+In a local VS Code window, right-click a saved host or open session in SSH Sessions. Use OpenSSH 9+ with `scp` on PATH and SFTP available on the server.
+
+- **Upload File via SCP** lets you select one local file and enter its remote destination, including the filename.
+- **Download File via SCP** asks for the remote file path and opens a local Save dialog.
+
+Use an absolute path or a path relative to the remote login directory. Enter spaces literally without quotes. Remote paths support ASCII letters, digits, dots, slashes, underscores, spaces, @, + and hyphens, starting with a letter, digit, slash, dot or underscore. Folders and wildcard patterns are unsupported.
+
+Confirm the destination carefully. Transfers can overwrite existing files. Each transfer opens a separate terminal using the selected host and port. Authentication may be requested again. Press Ctrl+C to interrupt a transfer. An interrupted transfer may leave a partial file.
