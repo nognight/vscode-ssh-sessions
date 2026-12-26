@@ -189,6 +189,57 @@ function activate(context) {
     commands.registerCommand('sshSessions.' + id, action)
   )
 
+  const pending = new Map()
+  const settings = () => vscode.workspace.getConfiguration('sshSessions')
+
+  function pendingRow({host, id}) {
+    const item = new TreeItem(label(host))
+    item.contextValue = 'reconnecting'
+    item.description = 'Reconnecting #' + id + '…'
+    item.iconPath = new ThemeIcon('sync~spin')
+    item.id = 'retry-' + id
+    item.sessionId = id
+    return item
+  }
+
+  function cancelRetry(id) {
+    const retry = pending.get(id)
+    if (!retry) return
+    clearTimeout(retry.timer)
+    pending.delete(id)
+    refresh()
+  }
+
+  function terminalClosed(terminal) {
+    const session = sessions.get(terminal)
+    if (!session) return
+    sessions.delete(terminal)
+    const exit = terminal.exitStatus
+    // OpenSSH also reports authentication failures as 255. Avoid retrying short sessions.
+    if (!session.closing && !session.retried && exit?.code === 255 &&
+        exit.reason === vscode.TerminalExitReason.Process &&
+        Date.now() - session.started >= 60000 && settings().get('autoReconnect', true)) {
+      const timer = setTimeout(() => {
+        pending.delete(session.id)
+        refresh()
+        if (!settings().get('autoReconnect', true)) return
+        try {
+          connect(session.host, {editor: session.editor, retryId: session.id, background: true})
+        } catch (error) {
+          window.showErrorMessage('SSH reconnect failed. ' + error.message)
+        }
+      }, 10000)
+      pending.set(session.id, {...session, timer})
+    }
+    refresh()
+  }
+
+  register('cancelRetry', item => cancelRetry(item.sessionId))
+  context.subscriptions.push({dispose() {
+    for (const retry of pending.values()) clearTimeout(retry.timer)
+    pending.clear()
+  }})
+
   function row(host, terminal, id) {
     const item = new TreeItem(label(host))
     item.contextValue = terminal ? 'session' : host.jump ? 'routedHost' : 'host'
@@ -208,12 +259,11 @@ function activate(context) {
       getTreeItem: item => item,
       getChildren: () => [
         ...Array.from(sessions, ([terminal, {host, id}]) => row(host, terminal, id)),
+        ...Array.from(pending.values(), pendingRow),
         ...hosts().map(host => row(host))
       ]
     }),
-    window.onDidCloseTerminal(terminal => {
-      if (sessions.delete(terminal)) refresh()
-    })
+    window.onDidCloseTerminal(terminalClosed)
   )
 
   async function save(previous) {
@@ -234,19 +284,50 @@ function activate(context) {
     refresh()
   }
 
-  function connect(host) {
+  function connect(host, {editor = false, background = false, retryId} = {}) {
     const {target, port} = host
     if (validate(target) || validatePort(port)) throw Error('Invalid SSH destination')
-    const id = nextSession++
+    const id = retryId ?? nextSession++
+    const interval = settings().get('keepAliveInterval', 30)
+    const keepalive = Number.isInteger(interval) && interval > 0 && interval <= 3600
+      ? ['-o', 'ServerAliveInterval=' + interval, '-o', 'ServerAliveCountMax=3'] : []
     const terminal = window.createTerminal({
       name: 'SSH #' + id + ' · ' + label(host), shellPath: 'ssh',
-      shellArgs: [...jumpArgs(host), ...(port ? ['-p', port] : []), target],
+      location: editor ? {viewColumn: vscode.ViewColumn.Active, preserveFocus: true} : undefined,
+      shellArgs: [...keepalive, ...jumpArgs(host), ...(port ? ['-p', port] : []), target],
       isTransient: true
     })
-    sessions.set(terminal, {host, id})
+    sessions.set(terminal, {host, id, editor, retried: retryId !== undefined, started: Date.now()})
     refresh()
-    terminal.show()
+    if (!background) terminal.show()
+    return terminal
   }
+
+  register('connectMany', async () => {
+    const choices = hosts().map(host => ({label: label(host), host}))
+    if (!choices.length) {
+      const answer = await window.showInformationMessage('Save a host before connecting to multiple servers.', 'Add Host')
+      if (answer === 'Add Host') return save()
+      return
+    }
+    const selected = await window.showQuickPick(choices, {
+      title: 'Connect to Multiple Servers', canPickMany: true,
+      placeHolder: 'Select servers and press Enter to open separate editor tabs'
+    })
+    if (!selected?.length) return
+    const errors = []
+    let first
+    for (const {host} of selected) {
+      try {
+        const terminal = connect(host, {editor: true, background: true})
+        if (!first) first = terminal
+      } catch (error) {
+        errors.push(label(host) + ' — ' + error.message)
+      }
+    }
+    first?.show()
+    if (errors.length) window.showErrorMessage(errors.join('\n'))
+  })
 
   const filters = {JSON: ['json']}
   register('export', async () => {
@@ -358,11 +439,15 @@ function activate(context) {
     const host = await prompt()
     if (host) connect(host)
   })
-  register('connect', item => connect(item.host))
+  register('connect', item => { connect(item.host) })
   register('focus', item => item.terminal.show())
   register('close', async ({terminal}) => {
     if (await window.showWarningMessage('Close ' + terminal.name + '? Running jobs may stop.',
-      {modal:true}, 'Close Session') === 'Close Session') terminal.dispose()
+      {modal:true}, 'Close Session') === 'Close Session') {
+      const session = sessions.get(terminal)
+      if (session) session.closing = true
+      terminal.dispose()
+    }
   })
 }
 

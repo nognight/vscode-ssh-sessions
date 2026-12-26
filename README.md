@@ -6,6 +6,18 @@ Install the VSIX using **Extensions → … → Install from VSIX** in desktop V
 - Hover over a saved host and click **New Session** to open an integrated terminal. Repeat to open another. **Quick Connect** skips saving.
 - Select an open row to focus its terminal. Type `exit` to log out or use **Close Session** to terminate the terminal.
 
+## Connect to multiple servers
+
+Run **SSH Sessions: Connect to Multiple Servers** from the Command Palette or click the multiple-windows icon in the SSH Sessions toolbar. Check the saved destinations you want and press Enter. Each SSH client starts independently in its own editor tab. The first tab receives focus. Check each tab for authentication and host verification prompts. Closing one tab leaves the others running.
+
+## Keep connections alive
+
+By default, SSH sends a keepalive after 30 seconds of inactivity and allows three unanswered probes. In VS Code Settings, change `sshSessions.keepAliveInterval` to adjust the interval in seconds. Set it to 0 to use your OpenSSH settings. Changes apply to new connections.
+
+If an SSH terminal has been open for at least one minute and the process exits with code 255, the extension waits 10 seconds and retries once. Click **Cancel Reconnect** on the pending row to stop it, or turn off `sshSessions.autoReconnect` in Settings. Normal logout and manually closing a tab do not trigger a retry. Code 255 can also indicate an authentication or configuration error.
+
+A retry opens a fresh terminal with the same session number and destination. You may need to authenticate again. To keep remote programs running across disconnects, start them inside a remote `tmux` session and reattach after reconnecting. SCP transfers are never retried automatically.
+
 ## Connect through a jump host
 
 1. Right-click a saved gateway such as `alice@bastion.example.com` and choose **Add Host Through This Server**. Alternatively, run **SSH Sessions: Add Host via Jump Host** to select a gateway or enter one directly.

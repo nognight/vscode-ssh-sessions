@@ -3,7 +3,11 @@ const assert = require('node:assert/strict')
 const Module = require('node:module')
 const actions = {}, inputs = [], state = new Map()
 let tree, closed
+const keepalive = ['-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3']
+const getConfiguration = () => ({get: (_, fallback) => fallback})
 const api = {
+  Uri: {file: fsPath => ({scheme:"file", fsPath})},
+  workspace: {getConfiguration}, ViewColumn: {Active:-1}, TerminalExitReason: {Process:2, User:3},
   TreeItem: class { constructor(label) { this.label = label } },
   ThemeIcon: class {},
   EventEmitter: class { fire() {} },
@@ -43,8 +47,8 @@ test('manage saved destinations and independent terminals', async () => {
   actions.connect(saved)
   await actions.quick()
   const [first, second] = tree.getChildren()
-  assert.deepEqual(first.terminal.shellArgs,['-p','2222','alice@host'])
-  assert.deepEqual(second.terminal.shellArgs,['quick'])
+  assert.deepEqual(first.terminal.shellArgs,[...keepalive,'-p','2222','alice@host'])
+  assert.deepEqual(second.terminal.shellArgs,[...keepalive,'quick'])
   await actions.remove(saved)
   assert.equal(tree.getChildren().length,2)
   await actions.close(first)
@@ -100,7 +104,7 @@ test('JSON commands round trip saved fields, merge duplicates and reject invalid
   api.window.showSaveDialog = () => file
   api.window.showInformationMessage = text => { message = text }
   api.window.showErrorMessage = text => { error = text }
-  api.workspace = {fs: {
+  api.workspace = {getConfiguration, fs: {
     writeFile: (uri, data) => { bytes = data },
     readFile: () => bytes
   }}
@@ -240,7 +244,7 @@ test('jump host routing survives edits, JSON and SCP, and can be removed', async
   api.window.createTerminal = opts => ({show: () => { launched = opts.shellArgs }})
   api.window.showSaveDialog = () => ({})
   api.window.showOpenDialog = () => [{}]
-  api.workspace = {fs:{writeFile: (_, data) => { bytes = data }, readFile: () => bytes}}
+  api.workspace = {getConfiguration, fs:{writeFile: (_, data) => { bytes = data }, readFile: () => bytes}}
   ext.activate({subscriptions:[],globalState:{get:()=>saved,update:(_, list)=>{saved=list}}})
   inputs.push('bob@private','22','bob@private','2222')
   await actions.addThrough({host:jump})
@@ -248,7 +252,7 @@ test('jump host routing survives edits, JSON and SCP, and can be removed', async
   const host = {target:'bob@private',port:'2222',jump}
   assert.deepEqual(saved[1],host)
   actions.connect({host})
-  assert.deepEqual(launched,['-J','alice@[::1]:2200','-p','2222','bob@private'])
+  assert.deepEqual(launched,[...keepalive,'-J','alice@[::1]:2200','-p','2222','bob@private'])
   assert.deepEqual(ext.scpArgs(host,'/tmp/file','file',false),
     ['-J','alice@[::1]:2200','-P','2222','--','bob@private:file','/tmp/file'])
   await actions.export()
@@ -272,4 +276,92 @@ test('jump host routing survives edits, JSON and SCP, and can be removed', async
   api.window.showQuickPick = () => undefined
   await actions.changeJump({host})
   assert.equal(saved.length,3)
+})
+
+test('multiple servers open separate editor terminals and retain jump routing', async () => {
+  const saved = [{target:'one',port:''},{target:'two',port:'2222',jump:{target:'gateway',port:''}}]
+  const terminals = []
+  api.workspace.getConfiguration = () => ({get: () => 45})
+  api.window.createTerminal = opts => {
+    const terminal = {...opts, show() { this.focused = true }}
+    terminals.push(terminal)
+    return terminal
+  }
+  ext.activate({subscriptions:[],globalState:{get:()=>saved}})
+  api.window.showQuickPick = () => undefined
+  await actions.connectMany()
+  assert.equal(terminals.length,0)
+  api.window.showQuickPick = (items, options) => {
+    assert.ok(options.canPickMany)
+    return items
+  }
+  await actions.connectMany()
+  assert.equal(terminals.length,2)
+  assert.ok(terminals[0].focused)
+  assert.ok(!terminals[1].focused)
+  for (const terminal of terminals) {
+    assert.equal(terminal.location.viewColumn,api.ViewColumn.Active)
+    assert.equal(terminal.shellArgs[1],'ServerAliveInterval=45')
+  }
+  assert.deepEqual(terminals[1].shellArgs.slice(4),['-J','gateway','-p','2222','two'])
+  closed(terminals[0])
+  assert.equal(tree.getChildren()[0].terminal,terminals[1])
+})
+
+test('reconnect is delayed, cancellable and bounded to one retry', t => {
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  const config = {keepAliveInterval:0,autoReconnect:true}
+  api.workspace.getConfiguration = () => ({get:key=>config[key]})
+  const terminals = []
+  api.window.createTerminal = opts => {
+    const terminal = {...opts,show(){},exitStatus:{code:255,reason:2}}
+    terminals.push(terminal)
+    return terminal
+  }
+  const subscriptions = []
+  ext.activate({subscriptions,globalState:{get:()=>[]}})
+  const start = () => {
+    actions.connect({host:{target:'dev',port:''}})
+    return terminals.at(-1)
+  }
+  const tick = ms => t.mock.timers.tick(ms)
+  const short = start()
+  assert.deepEqual(short.shellArgs,['dev'])
+  closed(short)
+  assert.equal(tree.getChildren().length,0)
+  const first = start()
+  tick(60000)
+  closed(first)
+  const pending = tree.getChildren()[0]
+  assert.equal(pending.contextValue,'reconnecting')
+  actions.cancelRetry(pending)
+  tick(10000)
+  assert.equal(terminals.length,2)
+  const active = start()
+  tick(60000)
+  closed(active)
+  tick(9999)
+  assert.equal(terminals.length,3)
+  tick(1)
+  assert.equal(terminals.length,4)
+  assert.equal(terminals[3].name,active.name)
+  tick(60000)
+  closed(terminals[3])
+  tick(10000)
+  assert.equal(terminals.length,4)
+  for (const [code,reason,enabled] of [[0,2,true],[255,3,true],[255,2,false]]) {
+    config.autoReconnect = enabled
+    const terminal = start()
+    terminal.exitStatus = {code,reason}
+    tick(61000)
+    closed(terminal)
+    assert.equal(tree.getChildren().length,0)
+  }
+  config.autoReconnect = true
+  const last = start()
+  tick(60000)
+  closed(last)
+  subscriptions.forEach(item => item?.dispose?.())
+  tick(10000)
+  assert.equal(terminals.at(-1),last)
 })

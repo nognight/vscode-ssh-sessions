@@ -2,7 +2,7 @@
   "name": "ssh-sessions",
   "displayName": "SSH Sessions",
   "publisher": "local-tools",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Save SSH hosts and manage integrated SSH terminals from Explorer.",
   "engines": {
     "vscode": "^1.85.0"
@@ -126,6 +126,18 @@
         "command": "sshSessions.changeJump",
         "title": "Set or Remove Jump Host…",
         "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.connectMany",
+        "title": "Connect to Multiple Servers",
+        "category": "SSH Sessions",
+        "icon": "$(multiple-windows)"
+      },
+      {
+        "command": "sshSessions.cancelRetry",
+        "title": "Cancel Reconnect",
+        "category": "SSH Sessions",
+        "icon": "$(close)"
       }
     ],
     "menus": {
@@ -159,6 +171,11 @@
           "command": "sshSessions.addVia",
           "when": "view == sshSessions",
           "group": "connections@1"
+        },
+        {
+          "command": "sshSessions.connectMany",
+          "when": "view == sshSessions",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
@@ -231,6 +248,11 @@
           "command": "sshSessions.changeJump",
           "when": "view == sshSessions && (viewItem == host || viewItem == routedHost)",
           "group": "connections@2"
+        },
+        {
+          "command": "sshSessions.cancelRetry",
+          "when": "view == sshSessions && viewItem == reconnecting",
+          "group": "inline@1"
         }
       ],
       "commandPalette": [
@@ -285,6 +307,10 @@
         {
           "command": "sshSessions.changeJump",
           "when": "false"
+        },
+        {
+          "command": "sshSessions.cancelRetry",
+          "when": "false"
         }
       ]
     },
@@ -301,7 +327,26 @@
         "view": "sshSessions",
         "contents": "Save an SSH host or connect once.\n[Add Host](command:sshSessions.add)\n[Quick Connect](command:sshSessions.quick)\n[Import Hosts from JSON](command:sshSessions.import)\n[Add Host via Jump Host](command:sshSessions.addVia)"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "SSH Sessions",
+      "properties": {
+        "sshSessions.keepAliveInterval": {
+          "type": "integer",
+          "scope": "application",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 30,
+          "description": "Seconds of inactivity before an SSH keepalive. Allow three unanswered probes. Set to 0 to use OpenSSH configuration."
+        },
+        "sshSessions.autoReconnect": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Retry once after 10 seconds if SSH exits with code 255 after at least a minute. This opens a new shell."
+        }
+      }
+    }
   },
   "repository": {
     "type": "git",
