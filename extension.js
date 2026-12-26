@@ -29,6 +29,10 @@ function label({target, port}) {
   return port ? target + ' (port ' + port + ')' : target
 }
 
+function hostKey({target, port}) {
+  return target + ':' + (port ? Number(port) : '')
+}
+
 function validatePath(path) {
   if (!path || !/^[a-zA-Z0-9_./][a-zA-Z0-9_./ @+-]*$/.test(path) ||
       path.endsWith('/') || ['.', '..'].includes(path.split('/').pop()))
@@ -106,16 +110,17 @@ function parseHosts(bytes) {
 function activate(context) {
   const changed = new vscode.EventEmitter()
   const sessions = new Map()
+  let nextSession = 1
   const hosts = () => context.globalState.get('hosts', [])
   const refresh = () => changed.fire(undefined)
   const register = (id, action) => context.subscriptions.push(
     commands.registerCommand('sshSessions.' + id, action)
   )
 
-  function row(host, terminal) {
+  function row(host, terminal, id) {
     const item = new TreeItem(label(host))
     item.contextValue = terminal ? 'session' : 'host'
-    item.description = terminal ? 'Open terminal' : 'Saved'
+    item.description = terminal ? 'Terminal #' + id : 'Saved'
     item.iconPath = new ThemeIcon(terminal ? 'terminal' : 'server')
     item.host = host
     item.terminal = terminal
@@ -130,7 +135,7 @@ function activate(context) {
       onDidChangeTreeData: changed.event,
       getTreeItem: item => item,
       getChildren: () => [
-        ...Array.from(sessions, ([terminal, host]) => row(host, terminal)),
+        ...Array.from(sessions, ([terminal, {host, id}]) => row(host, terminal, id)),
         ...hosts().map(host => row(host))
       ]
     }),
@@ -142,22 +147,29 @@ function activate(context) {
   async function save(previous) {
     const host = await prompt(previous)
     if (!host) return
-    const list = hosts().filter(h => !previous || label(h) !== label(previous))
-    if (list.some(h => label(h) === label(host)))
+    return storeHost(host, previous)
+  }
+
+  async function storeHost(host, previous) {
+    const list = hosts().slice()
+    const index = previous ? list.findIndex(h => label(h) === label(previous)) : -1
+    if (list.some((h, i) => i !== index && hostKey(h) === hostKey(host)))
       return window.showInformationMessage('This SSH host is already saved.')
-    await context.globalState.update('hosts', [...list, host])
+    list[index < 0 ? list.length : index] = host
+    await context.globalState.update('hosts', list)
     refresh()
   }
 
   function connect(host) {
     const {target, port} = host
     if (validate(target) || validatePort(port)) throw Error('Invalid SSH destination')
+    const id = nextSession++
     const terminal = window.createTerminal({
-      name: 'SSH · ' + label(host), shellPath: 'ssh',
+      name: 'SSH #' + id + ' · ' + label(host), shellPath: 'ssh',
       shellArgs: port ? ['-p', port, target] : [target],
       isTransient: true
     })
-    sessions.set(terminal, host)
+    sessions.set(terminal, {host, id})
     refresh()
     terminal.show()
   }
@@ -185,12 +197,11 @@ function activate(context) {
       if (!files?.length) return
       const incoming = parseHosts(await vscode.workspace.fs.readFile(files[0]))
       const saved = hosts()
-      const key = ({target, port}) => target + ':' + (port ? Number(port) : '')
-      const seen = new Set(saved.map(key))
+      const seen = new Set(saved.map(hostKey))
       const additions = []
       for (const host of incoming) {
-        if (seen.has(key(host))) continue
-        seen.add(key(host))
+        if (seen.has(hostKey(host))) continue
+        seen.add(hostKey(host))
         additions.push(host)
       }
       if (additions.length) {
@@ -204,6 +215,30 @@ function activate(context) {
     }
   })
 
+  register('find', async () => {
+    const items = [
+      ...Array.from(sessions, ([terminal, {host, id}]) => ({
+        label: label(host), description: 'Switch to terminal #' + id, terminal
+      })),
+      ...hosts().map(host => ({label: label(host), description: 'New session', host})),
+      {label: '$(plug) Quick Connect', alwaysShow: true}
+    ]
+    const choice = await window.showQuickPick(items, {
+      title: 'SSH Sessions', placeHolder: 'Search by user, host, port or terminal number',
+      matchOnDescription: true
+    })
+    if (!choice) return
+    if (choice.terminal) {
+      if (sessions.has(choice.terminal)) return choice.terminal.show()
+      return window.showInformationMessage('That SSH terminal has closed.')
+    }
+    if (choice.host) return connect(choice.host)
+    return commands.executeCommand('sshSessions.quick')
+  })
+  register('saveHost', ({terminal}) => {
+    const session = sessions.get(terminal)
+    if (session) return storeHost(session.host)
+  })
   register('upload', ({host}) => transfer(host, true))
   register('download', ({host}) => transfer(host, false))
   register('add', () => save())

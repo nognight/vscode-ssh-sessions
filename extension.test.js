@@ -139,3 +139,45 @@ test('JSON commands round trip saved fields, merge duplicates and reject invalid
   assert.equal(bytes,previous)
   assert.equal(error,undefined)
 })
+
+test('find, save, duplicate and switch SSH sessions without reconnecting', async () => {
+  let saved = []
+  let info
+  const createTerminal = api.window.createTerminal
+  api.window.createTerminal = opts => ({...opts, shows: 0, show() { this.shows++ }})
+  api.window.showInformationMessage = message => { info = message }
+  api.commands.executeCommand = name => actions[name.split('.')[1]]()
+  ext.activate({subscriptions:[], globalState:{
+    get: () => saved, update: (_, value) => { saved = value }
+  }})
+  inputs.push('dev','22')
+  api.window.showQuickPick = items => items.at(-1)
+  await actions.find()
+  const first = tree.getChildren()[0]
+  assert.equal(saved.length, 0)
+  await actions.saveHost(first)
+  await actions.saveHost(first)
+  inputs.push('dev','022')
+  await actions.add()
+  assert.deepEqual(saved, [{target:'dev',port:'22'}])
+  api.window.showQuickPick = items => items.find(item => item.host)
+  await actions.find()
+  const second = tree.getChildren()[1]
+  assert.notEqual(first.terminal.name, second.terminal.name)
+  assert.notEqual(first.description, second.description)
+  api.window.showQuickPick = items => items[1]
+  await actions.find()
+  assert.equal(second.terminal.shows, 2)
+  assert.equal(first.terminal.shows, 1)
+  api.window.showQuickPick = () => undefined
+  await actions.find()
+  assert.equal(tree.getChildren().length, 3)
+  api.window.showQuickPick = items => {
+    closed(first.terminal)
+    return items[0]
+  }
+  await actions.find()
+  assert.match(info, /closed/)
+  assert.equal(first.terminal.shows, 1)
+  api.window.createTerminal = createTerminal
+})

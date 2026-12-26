@@ -2,7 +2,7 @@
   "name": "ssh-sessions",
   "displayName": "SSH Sessions",
   "publisher": "local-tools",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Save SSH hosts and manage integrated SSH terminals from Explorer.",
   "engines": {
     "vscode": "^1.85.0"
@@ -84,6 +84,18 @@
         "command": "sshSessions.export",
         "title": "Export Hosts to JSON…",
         "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.find",
+        "title": "Find Host or Session",
+        "category": "SSH Sessions",
+        "icon": "$(search)"
+      },
+      {
+        "command": "sshSessions.saveHost",
+        "title": "Save Session Host",
+        "category": "SSH Sessions",
+        "icon": "$(save)"
       }
     ],
     "menus": {
@@ -107,6 +119,11 @@
           "command": "sshSessions.export",
           "when": "view == sshSessions",
           "group": "configuration@2"
+        },
+        {
+          "command": "sshSessions.find",
+          "when": "view == sshSessions",
+          "group": "navigation@1"
         }
       ],
       "view/item/context": [
@@ -144,6 +161,16 @@
           "command": "sshSessions.download",
           "when": "view == sshSessions && (viewItem == host || viewItem == session)",
           "group": "transfer@2"
+        },
+        {
+          "command": "sshSessions.saveHost",
+          "when": "view == sshSessions && viewItem == session",
+          "group": "manage@1"
+        },
+        {
+          "command": "sshSessions.connect",
+          "when": "view == sshSessions && viewItem == session",
+          "group": "manage@2"
         }
       ],
       "commandPalette": [
@@ -174,6 +201,10 @@
         {
           "command": "sshSessions.download",
           "when": "false"
+        },
+        {
+          "command": "sshSessions.saveHost",
+          "when": "false"
         }
       ]
     },
@@ -191,5 +222,9 @@
         "contents": "Save an SSH host or connect once.\n[Add Host](command:sshSessions.add)\n[Quick Connect](command:sshSessions.quick)\n[Import Hosts from JSON](command:sshSessions.import)"
       }
     ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nognight/vscode-ssh-sessions.git"
   }
 }
