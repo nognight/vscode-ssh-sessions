@@ -230,3 +230,46 @@ test('recursive SCP merges changes twice without nesting or deleting extras', {s
   assert.equal(fs.readFileSync(local+'/source folder/extra','utf8'),'keep')
   assert.ok(!fs.existsSync(remote+'/source folder/source folder'))
 })
+
+test('jump host routing survives edits, JSON and SCP, and can be removed', async () => {
+  const jump = {target:'alice@::1',port:'2200'}
+  let saved = [jump]
+  let bytes, error, launched
+  api.window.showErrorMessage = message => { error = message }
+  api.window.showInformationMessage = () => {}
+  api.window.createTerminal = opts => ({show: () => { launched = opts.shellArgs }})
+  api.window.showSaveDialog = () => ({})
+  api.window.showOpenDialog = () => [{}]
+  api.workspace = {fs:{writeFile: (_, data) => { bytes = data }, readFile: () => bytes}}
+  ext.activate({subscriptions:[],globalState:{get:()=>saved,update:(_, list)=>{saved=list}}})
+  inputs.push('bob@private','22','bob@private','2222')
+  await actions.addThrough({host:jump})
+  await actions.edit({host:saved[1]})
+  const host = {target:'bob@private',port:'2222',jump}
+  assert.deepEqual(saved[1],host)
+  actions.connect({host})
+  assert.deepEqual(launched,['-J','alice@[::1]:2200','-p','2222','bob@private'])
+  assert.deepEqual(ext.scpArgs(host,'/tmp/file','file',false),
+    ['-J','alice@[::1]:2200','-P','2222','--','bob@private:file','/tmp/file'])
+  await actions.export()
+  saved = []
+  await actions.import()
+  assert.deepEqual(saved,[jump,host])
+  for (const bad of [null, {target:'none'}, {target:'-o'}, {target:'b',jump}, {target:'b',port:99999}]) {
+    error = undefined
+    bytes = JSON.stringify({version:1,hosts:[{target:'private',jump:bad}]})
+    await actions.import()
+    assert.match(error,/import failed/)
+    assert.deepEqual(saved,[jump,host])
+  }
+  api.window.showQuickPick = items => items.find(item => item.remove)
+  await actions.changeJump({host})
+  assert.deepEqual(saved[1],{target:'bob@private',port:'2222'})
+  api.window.showQuickPick = items => items[0]
+  inputs.push('bob@private','2222')
+  await actions.addVia()
+  assert.deepEqual(saved[2],host)
+  api.window.showQuickPick = () => undefined
+  await actions.changeJump({host})
+  assert.equal(saved.length,3)
+})

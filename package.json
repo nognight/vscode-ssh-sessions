@@ -2,7 +2,7 @@
   "name": "ssh-sessions",
   "displayName": "SSH Sessions",
   "publisher": "local-tools",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Save SSH hosts and manage integrated SSH terminals from Explorer.",
   "engines": {
     "vscode": "^1.85.0"
@@ -111,6 +111,21 @@
         "command": "sshSessions.repeatTransfer",
         "title": "Repeat Last SCP Transfer…",
         "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.addVia",
+        "title": "Add Host via Jump Host…",
+        "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.addThrough",
+        "title": "Add Host Through This Server…",
+        "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.changeJump",
+        "title": "Set or Remove Jump Host…",
+        "category": "SSH Sessions"
       }
     ],
     "menus": {
@@ -139,22 +154,27 @@
           "command": "sshSessions.find",
           "when": "view == sshSessions",
           "group": "navigation@1"
+        },
+        {
+          "command": "sshSessions.addVia",
+          "when": "view == sshSessions",
+          "group": "connections@1"
         }
       ],
       "view/item/context": [
         {
           "command": "sshSessions.connect",
-          "when": "view == sshSessions && viewItem == host",
+          "when": "view == sshSessions && (viewItem == host || viewItem == routedHost)",
           "group": "inline@1"
         },
         {
           "command": "sshSessions.edit",
-          "when": "view == sshSessions && viewItem == host",
+          "when": "view == sshSessions && (viewItem == host || viewItem == routedHost)",
           "group": "manage@1"
         },
         {
           "command": "sshSessions.remove",
-          "when": "view == sshSessions && viewItem == host",
+          "when": "view == sshSessions && (viewItem == host || viewItem == routedHost)",
           "group": "manage@2"
         },
         {
@@ -169,12 +189,12 @@
         },
         {
           "command": "sshSessions.upload",
-          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "when": "view == sshSessions && ((viewItem == host || viewItem == routedHost) || viewItem == session)",
           "group": "transfer@1"
         },
         {
           "command": "sshSessions.download",
-          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "when": "view == sshSessions && ((viewItem == host || viewItem == routedHost) || viewItem == session)",
           "group": "transfer@2"
         },
         {
@@ -189,18 +209,28 @@
         },
         {
           "command": "sshSessions.uploadFolder",
-          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "when": "view == sshSessions && ((viewItem == host || viewItem == routedHost) || viewItem == session)",
           "group": "transfer@3"
         },
         {
           "command": "sshSessions.downloadFolder",
-          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "when": "view == sshSessions && ((viewItem == host || viewItem == routedHost) || viewItem == session)",
           "group": "transfer@4"
         },
         {
           "command": "sshSessions.repeatTransfer",
-          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "when": "view == sshSessions && ((viewItem == host || viewItem == routedHost) || viewItem == session)",
           "group": "transfer@5"
+        },
+        {
+          "command": "sshSessions.addThrough",
+          "when": "view == sshSessions && viewItem == host",
+          "group": "connections@1"
+        },
+        {
+          "command": "sshSessions.changeJump",
+          "when": "view == sshSessions && (viewItem == host || viewItem == routedHost)",
+          "group": "connections@2"
         }
       ],
       "commandPalette": [
@@ -247,6 +277,14 @@
         {
           "command": "sshSessions.repeatTransfer",
           "when": "false"
+        },
+        {
+          "command": "sshSessions.addThrough",
+          "when": "false"
+        },
+        {
+          "command": "sshSessions.changeJump",
+          "when": "false"
         }
       ]
     },
@@ -261,7 +299,7 @@
     "viewsWelcome": [
       {
         "view": "sshSessions",
-        "contents": "Save an SSH host or connect once.\n[Add Host](command:sshSessions.add)\n[Quick Connect](command:sshSessions.quick)\n[Import Hosts from JSON](command:sshSessions.import)"
+        "contents": "Save an SSH host or connect once.\n[Add Host](command:sshSessions.add)\n[Quick Connect](command:sshSessions.quick)\n[Import Hosts from JSON](command:sshSessions.import)\n[Add Host via Jump Host](command:sshSessions.addVia)"
       }
     ]
   },

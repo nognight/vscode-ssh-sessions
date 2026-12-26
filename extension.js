@@ -12,9 +12,9 @@ function validatePort(port) {
     return 'Enter a port from 1 to 65535 or leave blank.'
 }
 
-async function prompt(initial = {}) {
+async function prompt(initial = {}, title = 'SSH destination') {
   const target = await window.showInputBox({
-    title: 'SSH destination', placeHolder: 'user@example.com or SSH config alias',
+    title, placeHolder: 'user@example.com or SSH config alias',
     value: initial.target, validateInput: validate
   })
   if (!target) return
@@ -25,12 +25,27 @@ async function prompt(initial = {}) {
   if (port !== undefined) return { target, port }
 }
 
-function label({target, port}) {
-  return port ? target + ' (port ' + port + ')' : target
+function label({target, port, jump}) {
+  return target + (port ? ' (port ' + port + ')' : '') + (jump ? ' via ' + label(jump) : '')
 }
 
-function hostKey({target, port}) {
-  return target + ':' + (port ? Number(port) : '')
+function hostKey({target, port, jump}) {
+  return JSON.stringify([target, port ? Number(port) : null, jump && hostKey(jump)])
+}
+
+function addressOf(target) {
+  return target.replace(/[^@]+$/, host => host.includes(':') ? '[' + host + ']' : host)
+}
+
+function jumpArgs({target, port, jump}) {
+  if (jump === undefined) return []
+  if (!jump || typeof jump.target !== 'string' || validate(jump.target) ||
+      jump.target.toLowerCase() === 'none' || jump.jump !== undefined ||
+      typeof jump.port !== 'string' || validatePort(jump.port))
+    throw Error('Invalid jump host. Choose a single SSH server or alias.')
+  if (hostKey({target, port}) === hostKey(jump))
+    throw Error('The jump host and destination must be different.')
+  return ['-J', addressOf(jump.target) + (jump.port ? ':' + jump.port : '')]
 }
 
 function validatePath(path) {
@@ -46,11 +61,11 @@ function validateFolder(remote, upload) {
       'Enter a named remote folder, such as /srv/reports'
 }
 
-function scpArgs({target, port}, local, remote, upload, folder = false) {
+function scpArgs({target, port, jump}, local, remote, upload, folder = false) {
   if (validate(target) || validatePort(port) ||
       (folder ? validateFolder(remote, upload) : validatePath(remote)))
     throw Error('Invalid SCP destination or path')
-  const address = target.replace(/[^@]+$/, host => host.includes(':') ? '[' + host + ']' : host)
+  const address = addressOf(target)
   // A trailing /. requires an existing destination directory, even on the first copy.
   if (folder) {
     remote = remote.replace(/\/+$/, '')
@@ -58,7 +73,7 @@ function scpArgs({target, port}, local, remote, upload, folder = false) {
     else local += require('path').sep + '.'
   }
   const endpoint = address + ':' + remote
-  return [...(port ? ['-P', port] : []), ...(folder ? ['-r'] : []),
+  return [...jumpArgs({target, port, jump}), ...(port ? ['-P', port] : []), ...(folder ? ['-r'] : []),
     '--', ...(upload ? [local, endpoint] : [endpoint, local])]
 }
 
@@ -144,18 +159,24 @@ function parseHosts(bytes) {
   }
   if (data?.version !== 1 || !Array.isArray(data.hosts))
     throw Error('Expected version 1 and a hosts array.')
-  return data.hosts.map((entry, index) => {
+  function endpoint(entry, index, allowJump) {
     const invalid = reason => Error('Host ' + (index + 1) + ' — ' + reason)
     if (!entry || typeof entry.target !== 'string' ||
-        Object.keys(entry).some(key => key !== 'target' && key !== 'port'))
-      throw invalid('Expected a target and optional port only.')
+        Object.keys(entry).some(key => key !== 'target' && key !== 'port' && !(allowJump && key === 'jump')))
+      throw invalid('Invalid host fields. Check the target, port and jump host.')
     const {target, port = ''} = entry
     if (typeof port !== 'string' && !Number.isInteger(port))
       throw invalid('Invalid port type.')
     const error = validate(target) || validatePort(String(port))
     if (error) throw invalid(error)
-    return {target, port: String(port)}
-  })
+    const host = {target, port: String(port)}
+    if (entry.jump !== undefined) {
+      host.jump = endpoint(entry.jump, index, false)
+      try { jumpArgs(host) } catch (error) { throw invalid(error.message) }
+    }
+    return host
+  }
+  return data.hosts.map((entry, index) => endpoint(entry, index, true))
 }
 
 function activate(context) {
@@ -170,7 +191,7 @@ function activate(context) {
 
   function row(host, terminal, id) {
     const item = new TreeItem(label(host))
-    item.contextValue = terminal ? 'session' : 'host'
+    item.contextValue = terminal ? 'session' : host.jump ? 'routedHost' : 'host'
     item.description = terminal ? 'Terminal #' + id : 'Saved'
     item.iconPath = new ThemeIcon(terminal ? 'terminal' : 'server')
     item.host = host
@@ -198,10 +219,12 @@ function activate(context) {
   async function save(previous) {
     const host = await prompt(previous)
     if (!host) return
+    if (previous?.jump) host.jump = previous.jump
     return storeHost(host, previous)
   }
 
   async function storeHost(host, previous) {
+    try { jumpArgs(host) } catch (error) { return window.showErrorMessage(error.message) }
     const list = hosts().slice()
     const index = previous ? list.findIndex(h => label(h) === label(previous)) : -1
     if (list.some((h, i) => i !== index && hostKey(h) === hostKey(host)))
@@ -217,7 +240,7 @@ function activate(context) {
     const id = nextSession++
     const terminal = window.createTerminal({
       name: 'SSH #' + id + ' · ' + label(host), shellPath: 'ssh',
-      shellArgs: port ? ['-p', port, target] : [target],
+      shellArgs: [...jumpArgs(host), ...(port ? ['-p', port] : []), target],
       isTransient: true
     })
     sessions.set(terminal, {host, id})
@@ -231,7 +254,8 @@ function activate(context) {
       const defaultUri = vscode.Uri.file(require('path').join(require('os').homedir(), 'ssh-sessions.json'))
       const file = await window.showSaveDialog({title: 'Export Hosts to JSON', defaultUri, filters})
       if (!file) return
-      const saved = hosts().map(({target, port}) => ({target, port}))
+      const saved = hosts().map(({target, port, jump}) => ({target, port,
+        jump: jump && {target: jump.target, port: jump.port}}))
       const json = JSON.stringify({version: 1, hosts: saved}, null, 2)
       await vscode.workspace.fs.writeFile(file, Buffer.from(json + '\n'))
       window.showInformationMessage('Exported ' + saved.length + ' saved SSH hosts.')
@@ -296,6 +320,31 @@ function activate(context) {
   register('uploadFolder', ({host}) => transfer(host, transfers, true, true))
   register('downloadFolder', ({host}) => transfer(host, transfers, false, true))
   register('repeatTransfer', ({host}) => transfer(host, transfers))
+  async function chooseJump(previous) {
+    const options = hosts().filter(h => !h.jump && (!previous || label(h) !== label(previous)))
+      .map(host => ({label: label(host), host}))
+    options.push({label: '$(add) Enter jump host…'})
+    if (previous?.jump) options.push({label: 'Remove jump host', remove: true})
+    const choice = await window.showQuickPick(options, {
+      title: 'Choose a jump host', placeHolder: 'Select a saved host or enter a new server'
+    })
+    if (!choice) return
+    if (choice.remove) return null
+    return choice.host || prompt({}, 'Jump host')
+  }
+
+  async function configureJump(previous, gateway) {
+    const jump = gateway || await chooseJump(previous)
+    if (jump === undefined) return
+    const destination = previous || await prompt({}, 'Destination via ' + label(jump))
+    if (!destination) return
+    const {target, port} = destination
+    return storeHost(jump ? {target, port, jump} : {target, port}, previous)
+  }
+
+  register('addVia', () => configureJump())
+  register('addThrough', ({host}) => configureJump(undefined, host))
+  register('changeJump', ({host}) => configureJump(host))
   register('add', () => save())
   register('edit', item => save(item.host))
   register('remove', async ({host}) => {
