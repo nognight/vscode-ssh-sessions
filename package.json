@@ -2,7 +2,7 @@
   "name": "ssh-sessions",
   "displayName": "SSH Sessions",
   "publisher": "local-tools",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Save SSH hosts and manage integrated SSH terminals from Explorer.",
   "engines": {
     "vscode": "^1.85.0"
@@ -99,17 +99,17 @@
       },
       {
         "command": "sshSessions.uploadFolder",
-        "title": "Upload Folder via SCP…",
+        "title": "Upload Folder…",
         "category": "SSH Sessions"
       },
       {
         "command": "sshSessions.downloadFolder",
-        "title": "Download Folder via SCP…",
+        "title": "Download Folder…",
         "category": "SSH Sessions"
       },
       {
         "command": "sshSessions.repeatTransfer",
-        "title": "Repeat Last SCP Transfer…",
+        "title": "Repeat Last Transfer…",
         "category": "SSH Sessions"
       },
       {
@@ -344,6 +344,22 @@
           "scope": "application",
           "default": true,
           "description": "Retry once after 10 seconds if SSH exits with code 255 after at least a minute. This opens a new shell."
+        },
+        "sshSessions.reuseConnections": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "description": "Share an open SSH connection with subsequent terminals and transfers on the same route in this local macOS or Linux window. Closing the master may affect other sessions."
+        },
+        "sshSessions.folderSync": {
+          "type": "string",
+          "enum": [
+            "scp",
+            "rsync"
+          ],
+          "default": "scp",
+          "scope": "application",
+          "description": "Use SCP for full folder copies or rsync for incremental transfers. Requires rsync 3.x on both ends for incremental transfers."
         }
       }
     }

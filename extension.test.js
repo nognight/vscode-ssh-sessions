@@ -6,6 +6,7 @@ let tree, closed
 const keepalive = ['-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3']
 const getConfiguration = () => ({get: (_, fallback) => fallback})
 const api = {
+  env: {},
   Uri: {file: fsPath => ({scheme:"file", fsPath})},
   workspace: {getConfiguration}, ViewColumn: {Active:-1}, TerminalExitReason: {Process:2, User:3},
   TreeItem: class { constructor(label) { this.label = label } },
@@ -364,4 +365,98 @@ test('reconnect is delayed, cancellable and bounded to one retry', t => {
   subscriptions.forEach(item => item?.dispose?.())
   tick(10000)
   assert.equal(terminals.at(-1),last)
+})
+
+test('opening 50 tabs triggers one tree refresh', async t => {
+  let updates = 0
+  t.mock.method(api.EventEmitter.prototype, 'fire', () => { updates++ })
+  const hosts = Array.from({length:50}, (_,i) => ({target:'dev'+i,port:''}))
+  api.workspace.getConfiguration = getConfiguration
+  api.window.showQuickPick = items => items
+  api.window.createTerminal = opts => ({...opts,show(){}})
+  ext.activate({subscriptions:[],globalState:{get:()=>hosts}})
+  await actions.connectMany()
+  assert.equal(tree.getChildren().length,100)
+  assert.equal(updates,1)
+})
+
+test('connection reuse is opt-in and isolated by window, jump and port', {skip:process.platform==='win32'}, t => {
+  const subscriptions = []
+  t.after(() => subscriptions.forEach(s => s.dispose()))
+  const options = ext.connectionOptions({subscriptions})
+  const host = {target:'private',port:''}
+  assert.deepEqual(options(host),[])
+  t.mock.method(api.workspace,'getConfiguration',()=>({get:()=>true}))
+  const master = options(host,true)
+  const socket = master[1]
+  assert.equal(master[3],'ControlMaster=auto')
+  assert.equal(options(host)[3],'ControlMaster=no')
+  assert.equal(options(host)[1],socket)
+  assert.notEqual(options({...host,port:'22'})[1],socket)
+  assert.notEqual(options({...host,jump:{target:'gateway',port:''}})[1],socket)
+  assert.notEqual(ext.connectionOptions({subscriptions})(host)[1],socket)
+  assert.equal(fs.statSync(require('path').dirname(socket.slice('ControlPath='.length))).mode & 0o077,0)
+  api.env.remoteName = 'ssh-remote'
+  assert.deepEqual(options(host),[])
+  delete api.env.remoteName
+})
+
+test('rsync uses protected paths and the selected SSH route in both directions', () => {
+  const host = {target:'alice@::1',port:'2222',jump:{target:'proxy',port:'2200'}}
+  const plan = {local:'/tmp/test data',remote:'/srv/my files/',folder:true,upload:true}
+  const args = ext.rsyncArgs(host,plan)
+  assert.equal(args[args.indexOf('-e')+1],'ssh -J proxy:2200 -p 2222')
+  assert.ok(args.includes('--protect-args'))
+  assert.ok(!args.some(arg=>arg.startsWith('--delete')))
+  assert.deepEqual(args.slice(-2),[plan.local,'alice@[::1]:/srv/my files/.'])
+  assert.deepEqual(ext.rsyncArgs(host,{...plan,upload:false}).slice(-2),
+    ['alice@[::1]:/srv/my files',plan.local+'/.'])
+  for (const remote of ['../unsafe','dir;cmd','*.txt']) {
+    assert.throws(()=>ext.rsyncArgs(host,{...plan,remote}))
+  }
+})
+
+test('incremental folder mode keeps single files on SCP and repeats the folder route',async t=>{
+  const calls = []
+  t.mock.method(api.workspace,'getConfiguration',()=>({get:key=>key==='folderSync'?'rsync':false}))
+  api.window.showWarningMessage = (_,opts,action)=>action
+  api.window.showOpenDialog = ()=>[{scheme:'file',fsPath:'/tmp/reports'}]
+  api.window.createTerminal = opts => ({show:()=>calls.push(opts)})
+  ext.activate({subscriptions:[],globalState:{get:()=>[]}})
+  const item = {host:{target:'office',port:''}}
+  inputs.push('/srv','/srv/file')
+  await actions.uploadFolder(item)
+  await actions.repeatTransfer(item)
+  await actions.upload(item)
+  assert.deepEqual(calls.map(c=>c.shellPath),['rsync','rsync','scp'])
+  assert.deepEqual(calls[0].shellArgs,calls[1].shellArgs)
+})
+
+test('rsync skips unchanged data and preserves destination-only files', t => {
+  const {spawnSync,execFileSync} = require('node:child_process')
+  if (spawnSync('rsync',['--version']).status !== 0) return t.skip('rsync unavailable')
+  const dir = fs.mkdtempSync('/tmp/sync-test-')
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  // Replace the network hop with a local transport that runs the real rsync server.
+  fs.writeFileSync(dir+'/ssh','#!/bin/sh\nshift\nexec "$@"\n',{mode:0o700})
+  const local = dir+'/local files'
+  const remote = dir+'/remote files'
+  fs.mkdirSync(local)
+  fs.mkdirSync(remote)
+  fs.writeFileSync(local+'/a','first')
+  fs.writeFileSync(local+'/b','stable')
+  const sync = plan => execFileSync('rsync',ext.rsyncArgs({target:'test',port:''},plan),{
+    encoding:'utf8',env:{...process.env,PATH:dir+':'+process.env.PATH,LC_ALL:'C'}
+  })
+  const plan = {local,remote,folder:true,upload:true}
+  sync(plan)
+  const copy = remote+'/local files'
+  fs.writeFileSync(copy+'/extra','keep')
+  assert.match(sync(plan),/Number of regular files transferred: 0/)
+  fs.writeFileSync(local+'/a','updated content')
+  assert.match(sync(plan),/Number of regular files transferred: 1/)
+  assert.equal(fs.readFileSync(copy+'/extra','utf8'),'keep')
+  fs.mkdirSync(dir+'/out')
+  sync({...plan,remote:copy,local:dir+'/out',upload:false})
+  assert.equal(fs.readFileSync(dir+'/out/local files/a','utf8'),'updated content')
 })

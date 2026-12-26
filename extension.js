@@ -116,19 +116,59 @@ async function chooseTransfer(host, upload, folder) {
   return {local:local.fsPath, remote, upload, folder}
 }
 
-async function transfer(host, history, upload, folder = false) {
+// Only SSH terminals create masters. Transfers may join an existing connection.
+function connectionOptions(context) {
+  const fs = require('node:fs')
+  const routes = new Map()
+  let dir
+  return (host, master = false) => {
+    if (process.platform === 'win32' || vscode.env?.remoteName ||
+        vscode.workspace.getConfiguration('sshSessions').get('reuseConnections', false) !== true) return []
+    if (!dir) {
+      try {
+        dir = fs.mkdtempSync('/tmp/vsc-ssh-')
+      } catch {
+        return []
+      }
+      context.subscriptions.push({dispose() {
+        // Never remove a live socket. OpenSSH owns its lifetime.
+        try { fs.rmdirSync(dir) } catch {}
+      }})
+    }
+    const key = hostKey(host)
+    if (!routes.has(key)) routes.set(key, routes.size)
+    return ['-o', 'ControlPath=' + dir + '/' + routes.get(key) + '-%C',
+      '-o', 'ControlMaster=' + (master ? 'auto' : 'no'), '-o', 'ControlPersist=no']
+  }
+}
+
+function rsyncArgs(host, plan, options = []) {
+  const {local, remote, upload} = plan
+  if (!plan.folder || validate(host.target) || validatePort(host.port) || validateFolder(remote, upload))
+    throw Error('Invalid folder sync destination')
+  const ssh = ['ssh', ...options, ...jumpArgs(host), ...(host.port ? ['-p', host.port] : [])]
+  // Keep the source basename. Both directions use an existing parent as the destination.
+  const endpoint = addressOf(host.target) + ':' + remote.replace(/\/+$/, '')
+  return ['-rt', '--protect-args', '--progress', '--stats', '-e', ssh.join(' '), '--',
+    ...(upload ? [local, endpoint + '/.'] : [endpoint, local + '/.'])]
+}
+
+async function transfer(host, history, options, upload, folder = false) {
   if (vscode.env.remoteName)
-    return window.showErrorMessage('Open a local VS Code window to transfer files with SCP.')
+    return window.showErrorMessage('Open a local VS Code window to transfer files.')
   const key = hostKey(host)
   const repeat = upload === undefined
   const plan = repeat ? history.get(key) : await chooseTransfer(host, upload, folder)
   if (!plan) {
-    if (repeat) window.showInformationMessage('No previous SCP transfer for this host in this window.')
+    if (repeat) window.showInformationMessage('No previous transfer for this host in this window.')
     return
   }
   const path = require('path')
   const action = plan.upload ? 'Upload' : 'Download'
-  const shellArgs = scpArgs(host, plan.local, plan.remote, plan.upload, plan.folder)
+  const incremental = plan.folder && vscode.workspace.getConfiguration('sshSessions').get('folderSync') === 'rsync'
+  const tool = incremental ? 'rsync' : 'scp'
+  const shellArgs = incremental ? rsyncArgs(host, plan, options(host)) :
+    [...options(host), ...scpArgs(host, plan.local, plan.remote, plan.upload, plan.folder)]
   let {local, remote} = plan
   if (plan.folder) {
     if (plan.upload) remote = path.posix.join(remote, path.basename(local))
@@ -136,13 +176,14 @@ async function transfer(host, history, upload, folder = false) {
   }
   const detail = [
     'Local: ' + local, 'Remote: ' + remote,
+    incremental ? 'Syncs changed files by size and modification time, including hidden files. Symlinks are skipped. Matching files may be overwritten. Extra files are kept.' :
     plan.folder ? 'Copies the entire folder each time, including hidden files. SCP can follow symbolic links. Matching files may be overwritten. Extra files are kept.' :
       'An existing destination file may be overwritten.'
   ].join('\n')
-  const title = action + (plan.folder ? ' folder' : ' file') + ' · ' + label(host)
+  const title = tool + ' · ' + action + (plan.folder ? ' folder' : ' file') + ' · ' + label(host)
   if (await window.showWarningMessage(title + '?', {modal:true, detail}, action) !== action) return
   const terminal = window.createTerminal({
-    name: title, shellPath: 'scp', shellArgs, isTransient: true,
+    name: title, shellPath: tool, shellArgs, isTransient: true,
     waitOnExit: code => code === 0 ? action + ' complete. Press any key to close.' :
       action + ' did not complete. Check the output above. Press any key to close.'
   })
@@ -184,7 +225,16 @@ function activate(context) {
   const sessions = new Map()
   let nextSession = 1
   const hosts = () => context.globalState.get('hosts', [])
-  const refresh = () => changed.fire(undefined)
+  const options = connectionOptions(context)
+  let refreshQueued = false
+  function refresh() {
+    if (refreshQueued) return
+    refreshQueued = true
+    queueMicrotask(() => {
+      refreshQueued = false
+      changed.fire(undefined)
+    })
+  }
   const register = (id, action) => context.subscriptions.push(
     commands.registerCommand('sshSessions.' + id, action)
   )
@@ -294,7 +344,7 @@ function activate(context) {
     const terminal = window.createTerminal({
       name: 'SSH #' + id + ' · ' + label(host), shellPath: 'ssh',
       location: editor ? {viewColumn: vscode.ViewColumn.Active, preserveFocus: true} : undefined,
-      shellArgs: [...keepalive, ...jumpArgs(host), ...(port ? ['-p', port] : []), target],
+      shellArgs: [...keepalive, ...options(host, true), ...jumpArgs(host), ...(port ? ['-p', port] : []), target],
       isTransient: true
     })
     sessions.set(terminal, {host, id, editor, retried: retryId !== undefined, started: Date.now()})
@@ -396,11 +446,11 @@ function activate(context) {
     if (session) return storeHost(session.host)
   })
   const transfers = new Map()
-  register('upload', ({host}) => transfer(host, transfers, true))
-  register('download', ({host}) => transfer(host, transfers, false))
-  register('uploadFolder', ({host}) => transfer(host, transfers, true, true))
-  register('downloadFolder', ({host}) => transfer(host, transfers, false, true))
-  register('repeatTransfer', ({host}) => transfer(host, transfers))
+  register('upload', ({host}) => transfer(host, transfers, options, true))
+  register('download', ({host}) => transfer(host, transfers, options, false))
+  register('uploadFolder', ({host}) => transfer(host, transfers, options, true, true))
+  register('downloadFolder', ({host}) => transfer(host, transfers, options, false, true))
+  register('repeatTransfer', ({host}) => transfer(host, transfers, options))
   async function chooseJump(previous) {
     const options = hosts().filter(h => !h.jump && (!previous || label(h) !== label(previous)))
       .map(host => ({label: label(host), host}))
@@ -451,4 +501,4 @@ function activate(context) {
   })
 }
 
-module.exports = { activate, scpArgs, validatePath, validate, validatePort }
+module.exports = { activate, connectionOptions, rsyncArgs, scpArgs, validatePath, validate, validatePort }

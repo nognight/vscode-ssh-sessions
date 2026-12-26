@@ -1,5 +1,7 @@
 # SSH Sessions
 
+[![Test and build on main](https://github.com/nognight/vscode-ssh-sessions/actions/workflows/build-vsix.yml/badge.svg?branch=main)](https://github.com/nognight/vscode-ssh-sessions/actions/workflows/build-vsix.yml)
+
 Install the VSIX using **Extensions → … → Install from VSIX** in desktop VS Code 1.85 or later. Open a trusted local folder and expand **SSH Sessions** in Explorer. Check that `ssh -V` works on your PATH.
 
 - Choose **Add Host** to save a destination like `alice@server.example.com` or a Host alias from your SSH config. Leave the port blank to honor SSH config. Right-click a saved host to edit or remove it.
@@ -9,6 +11,12 @@ Install the VSIX using **Extensions → … → Install from VSIX** in desktop V
 ## Connect to multiple servers
 
 Run **SSH Sessions: Connect to Multiple Servers** from the Command Palette or click the multiple-windows icon in the SSH Sessions toolbar. Check the saved destinations you want and press Enter. Each SSH client starts independently in its own editor tab. The first tab receives focus. Check each tab for authentication and host verification prompts. Closing one tab leaves the others running.
+
+## Speed up repeated connections
+
+On local Linux and macOS windows, enable `sshSessions.reuseConnections` to let later SSH tabs, SCP transfers and rsync jobs share an open SSH connection to the same destination and jump route. Start a new terminal after changing the setting. The first login still authenticates normally. Reuse can skip another handshake and authentication prompt while that connection is open. This is off by default.
+
+Each window uses a private socket directory. Closing the first terminal may disrupt dependent sessions or wait for them to finish. Leave reuse off if each session should authenticate separately. Opening multiple tabs together also batches the sidebar update.
 
 ## Keep connections alive
 
@@ -40,7 +48,7 @@ OpenSSH handles authentication, keys, and host verification. Verify new fingerpr
 
 ## Development
 
-Open this folder in VS Code and press F5. Run `node --test` for mocked API tests. Build with `npx @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license`.
+Open this folder in VS Code and press F5. Run `node --test` for unit and local transfer tests (install rsync and OpenSSH SFTP server on Linux for full coverage). Build with `npx @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license`.
 
 ## SCP file transfers
 
@@ -51,13 +59,19 @@ In a local VS Code window, right-click a saved host or open session in SSH Sessi
 
 Use an absolute path or a path relative to the remote login directory. Enter spaces literally without quotes. Remote paths support ASCII letters, digits, dots, slashes, underscores, spaces, @, + and hyphens, starting with a letter, digit, slash, dot or underscore. Wildcard patterns are unsupported.
 
+### Incremental folder sync
+
+Set `sshSessions.folderSync` to `rsync` to skip files whose size and modification time match. Install rsync 3.x on both ends and use a local Unix-compatible environment with SSH on PATH. Files with identical size and timestamps but different contents can be skipped. Rsync skips symlinks, includes hidden files and keeps destination-only files. It may overwrite newer destination files. The terminal shows progress and transfer statistics.
+
+The default `scp` mode works without rsync. Single files always use SCP. Repeat uses the current setting and confirms the tool and paths before starting.
+
 ### Repeat a one-way folder sync
 
-- **Upload Folder via SCP** copies a local folder into an existing remote parent directory. For example, select a local folder named `reports` and enter `/srv` to update `/srv/reports`. Use `.` for the remote login directory.
-- **Download Folder via SCP** copies a named remote folder into the local parent directory you choose. Enter `/srv/reports` and choose `Downloads` to update `Downloads/reports`.
-- **Repeat Last SCP Transfer** reuses the last file or folder transfer started for that target and port in the current window, including failed attempts. Review the paths and direction before confirming. Reloading clears this history. JSON exports exclude it.
+- **Upload Folder** copies a local folder into an existing remote parent directory. For example, select a local folder named `reports` and enter `/srv` to update `/srv/reports`. Use `.` for the remote login directory.
+- **Download Folder** copies a named remote folder into the local parent directory you choose. Enter `/srv/reports` and choose `Downloads` to update `Downloads/reports`.
+- **Repeat Last Transfer** reuses the last file or folder transfer started for that target and port in the current window, including failed attempts. Review the paths and direction before confirming. Reloading clears this history. JSON exports exclude it.
 
-Each run recopies the full folder in one direction. Matching files can be overwritten even if the destination is newer. Destination-only files remain. Check for hidden files such as `.env` and symbolic links before copying. SCP may follow links outside the selected directory. Folder paths cannot contain `..` segments.
+In SCP mode each run recopies the full folder in one direction. Matching files can be overwritten even if the destination is newer. Destination-only files remain. Check for hidden files such as `.env` and symbolic links before copying. SCP may follow links outside the selected directory. Folder paths cannot contain `..` segments.
 
 Confirm the destination carefully. Transfers can overwrite existing files. Each transfer opens a separate terminal using the selected host and port. Authentication may be requested again. Press Ctrl+C to interrupt a transfer. An interrupted transfer may leave a partial file.
 
@@ -85,6 +99,6 @@ The file contains plaintext usernames, destinations and ports. Keep it private. 
 
 ## Download a build
 
-[Build VSIX](https://github.com/nognight/vscode-ssh-sessions/actions/workflows/build-vsix.yml) runs tests and packages the extension on pushes to main and pull requests targeting main. You can also select **Run workflow** on that page.
+[Build VSIX](https://github.com/nognight/vscode-ssh-sessions/actions/workflows/build-vsix.yml) tests on Node.js 22 and 24, then packages and verifies the extension on pushes to main and pull requests targeting main. You can also select **Run workflow** on that page.
 
 Sign in to GitHub, open a successful run on main, and download **ssh-sessions-vsix** under **Artifacts**. Extract the ZIP and select the versioned VSIX in VS Code using **Extensions: Install from VSIX**.

@@ -11,7 +11,37 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Ensure transfer tools are available
+        run: |
+          if ! command -v rsync || ! test -x /usr/lib/openssh/sftp-server; then
+            sudo apt-get update
+            sudo apt-get install -y rsync openssh-sftp-server
+          fi
+          rsync --version
+          test -x /usr/lib/openssh/sftp-server
+      - name: Run unit and local transfer tests
+        run: |
+          node --test --test-reporter=spec | tee "$RUNNER_TEMP/tests.txt"
+          echo '### Test results on Node.js ${{ matrix.node }}' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 8 "$RUNNER_TEMP/tests.txt" | sed "s|^|    |" >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -21,13 +51,23 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Test extension
-        run: node --test
       - name: Package extension
         run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license
+      - name: Verify package
+        run: |
+          unzip -t ./*.vsix
+          unzip -p ./*.vsix extension/extension.js | cmp - extension.js
+        shell: bash
       - name: Upload VSIX
+        id: artifact
         uses: actions/upload-artifact@v6
         with:
           name: ssh-sessions-vsix
           path: '*.vsix'
           if-no-files-found: error
+      - name: Write Markdown build report
+        run: |
+          echo '## SSH Sessions build' >> "$GITHUB_STEP_SUMMARY"
+          echo '[Download VSIX archive](${{ steps.artifact.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Tested with Node.js 22 and 24. SHA-256 of the VSIX follows.' >> "$GITHUB_STEP_SUMMARY"
+          sha256sum ./*.vsix >> "$GITHUB_STEP_SUMMARY"
