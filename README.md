@@ -29,7 +29,15 @@ In a local VS Code window, right-click a saved host or open session in SSH Sessi
 - **Upload File via SCP** lets you select one local file and enter its remote destination, including the filename.
 - **Download File via SCP** asks for the remote file path and opens a local Save dialog.
 
-Use an absolute path or a path relative to the remote login directory. Enter spaces literally without quotes. Remote paths support ASCII letters, digits, dots, slashes, underscores, spaces, @, + and hyphens, starting with a letter, digit, slash, dot or underscore. Folders and wildcard patterns are unsupported.
+Use an absolute path or a path relative to the remote login directory. Enter spaces literally without quotes. Remote paths support ASCII letters, digits, dots, slashes, underscores, spaces, @, + and hyphens, starting with a letter, digit, slash, dot or underscore. Wildcard patterns are unsupported.
+
+### Repeat a one-way folder sync
+
+- **Upload Folder via SCP** copies a local folder into an existing remote parent directory. For example, select a local folder named `reports` and enter `/srv` to update `/srv/reports`. Use `.` for the remote login directory.
+- **Download Folder via SCP** copies a named remote folder into the local parent directory you choose. Enter `/srv/reports` and choose `Downloads` to update `Downloads/reports`.
+- **Repeat Last SCP Transfer** reuses the last file or folder transfer started for that target and port in the current window, including failed attempts. Review the paths and direction before confirming. Reloading clears this history. JSON exports exclude it.
+
+Each run recopies the full folder in one direction. Matching files can be overwritten even if the destination is newer. Destination-only files remain. Check for hidden files such as `.env` and symbolic links before copying. SCP may follow links outside the selected directory. Folder paths cannot contain `..` segments.
 
 Confirm the destination carefully. Transfers can overwrite existing files. Each transfer opens a separate terminal using the selected host and port. Authentication may be requested again. Press Ctrl+C to interrupt a transfer. An interrupted transfer may leave a partial file.
 

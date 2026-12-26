@@ -39,49 +39,100 @@ function validatePath(path) {
     return 'Enter a single file path like /tmp/report.txt or reports/my file.txt'
 }
 
-function scpArgs({target, port}, local, remote, upload) {
-  if (validate(target) || validatePort(port) || validatePath(remote))
-    throw Error('Invalid SCP destination or path')
-  // SCP needs brackets around IPv6 addresses to distinguish the path separator.
-  const address = target.replace(/[^@]+$/, host => host.includes(':') ? '[' + host + ']' : host)
-  const endpoint = address + ':' + remote
-  return [...(port ? ['-P', port] : []), '--', ...(upload ? [local, endpoint] : [endpoint, local])]
+function validateFolder(remote, upload) {
+  if (typeof remote !== 'string' || !/^[\w./][\w./ @+-]*$/.test(remote) ||
+      remote.split('/').includes('..') || (!upload && ['', '.'].includes(require('path').posix.basename(remote))))
+    return upload ? 'Enter an existing remote parent folder, such as /srv or .' :
+      'Enter a named remote folder, such as /srv/reports'
 }
 
-async function transfer(host, upload) {
-  if (vscode.env.remoteName)
-    return window.showErrorMessage('Open a local VS Code window to transfer files with SCP.')
-  const action = upload ? 'Upload' : 'Download'
-  const title = action + ' via SCP · ' + label(host)
+function scpArgs({target, port}, local, remote, upload, folder = false) {
+  if (validate(target) || validatePort(port) ||
+      (folder ? validateFolder(remote, upload) : validatePath(remote)))
+    throw Error('Invalid SCP destination or path')
+  const address = target.replace(/[^@]+$/, host => host.includes(':') ? '[' + host + ']' : host)
+  // A trailing /. requires an existing destination directory, even on the first copy.
+  if (folder) {
+    remote = remote.replace(/\/+$/, '')
+    if (upload) remote += '/.'
+    else local += require('path').sep + '.'
+  }
+  const endpoint = address + ':' + remote
+  return [...(port ? ['-P', port] : []), ...(folder ? ['-r'] : []),
+    '--', ...(upload ? [local, endpoint] : [endpoint, local])]
+}
+
+async function chooseTransfer(host, upload, folder) {
+  const path = require('path')
+  const title = (upload ? 'Upload' : 'Download') + (folder ? ' folder' : ' file') + ' · ' + label(host)
+  const browse = async () => (await window.showOpenDialog({
+    title, canSelectMany:false, canSelectFolders:folder, canSelectFiles:!folder
+  }))?.[0]
   let local
   if (upload) {
-    const files = await window.showOpenDialog({title, canSelectMany:false, canSelectFolders:false})
-    if (!files?.length) return
-    local = files[0]
+    local = await browse()
+    if (!local) return
+    if (folder && !path.basename(local.fsPath)) {
+      window.showErrorMessage('Choose a named folder instead of the filesystem root.')
+      return
+    }
   }
   const remote = await window.showInputBox({
-    title, prompt: upload ? 'Remote destination including filename' : 'Remote file to download',
-    value: upload ? require('path').basename(local.fsPath) : undefined,
-    placeHolder: '/tmp/report.txt', validateInput: validatePath
+    title,
+    prompt: folder ? (upload ? 'Existing remote parent folder' : 'Remote folder to download') :
+      (upload ? 'Remote destination including filename' : 'Remote file to download'),
+    value: upload ? (folder ? '.' : path.basename(local.fsPath)) : undefined,
+    placeHolder: folder ? '/srv/reports' : '/tmp/report.txt',
+    validateInput: folder ? value => validateFolder(value, upload) : validatePath
   })
   if (!remote) return
   if (!upload) {
-    const path = require('path')
-    const defaultUri = vscode.Uri.file(path.join(require('os').homedir(), remote.split('/').pop()))
-    local = await window.showSaveDialog({title, defaultUri})
+    if (folder) local = await browse()
+    else {
+      const defaultUri = vscode.Uri.file(path.join(require('os').homedir(), path.posix.basename(remote)))
+      local = await window.showSaveDialog({title, defaultUri})
+    }
   }
   if (!local) return
-  if (local.scheme !== 'file') return window.showErrorMessage('Choose a local filesystem path.')
-  const shellArgs = scpArgs(host, local.fsPath, remote, upload)
-  const message = upload ? 'Upload ' + local.fsPath + ' to ' + label(host) + '?' :
-    'Download from ' + label(host) + ' to ' + local.fsPath + '?'
-  const detail = 'Remote path: ' + remote + '\nAn existing destination file may be overwritten.'
-  if (await window.showWarningMessage(message, {modal:true, detail}, action) !== action) return
-  window.createTerminal({
+  if (local.scheme !== 'file') {
+    window.showErrorMessage('Choose a local filesystem path.')
+    return
+  }
+  return {local:local.fsPath, remote, upload, folder}
+}
+
+async function transfer(host, history, upload, folder = false) {
+  if (vscode.env.remoteName)
+    return window.showErrorMessage('Open a local VS Code window to transfer files with SCP.')
+  const key = hostKey(host)
+  const repeat = upload === undefined
+  const plan = repeat ? history.get(key) : await chooseTransfer(host, upload, folder)
+  if (!plan) {
+    if (repeat) window.showInformationMessage('No previous SCP transfer for this host in this window.')
+    return
+  }
+  const path = require('path')
+  const action = plan.upload ? 'Upload' : 'Download'
+  const shellArgs = scpArgs(host, plan.local, plan.remote, plan.upload, plan.folder)
+  let {local, remote} = plan
+  if (plan.folder) {
+    if (plan.upload) remote = path.posix.join(remote, path.basename(local))
+    else local = path.join(local, path.posix.basename(remote))
+  }
+  const detail = [
+    'Local: ' + local, 'Remote: ' + remote,
+    plan.folder ? 'Copies the entire folder each time, including hidden files. SCP can follow symbolic links. Matching files may be overwritten. Extra files are kept.' :
+      'An existing destination file may be overwritten.'
+  ].join('\n')
+  const title = action + (plan.folder ? ' folder' : ' file') + ' · ' + label(host)
+  if (await window.showWarningMessage(title + '?', {modal:true, detail}, action) !== action) return
+  const terminal = window.createTerminal({
     name: title, shellPath: 'scp', shellArgs, isTransient: true,
     waitOnExit: code => code === 0 ? action + ' complete. Press any key to close.' :
       action + ' did not complete. Check the output above. Press any key to close.'
-  }).show()
+  })
+  history.set(key, plan)
+  terminal.show()
 }
 
 function parseHosts(bytes) {
@@ -239,8 +290,12 @@ function activate(context) {
     const session = sessions.get(terminal)
     if (session) return storeHost(session.host)
   })
-  register('upload', ({host}) => transfer(host, true))
-  register('download', ({host}) => transfer(host, false))
+  const transfers = new Map()
+  register('upload', ({host}) => transfer(host, transfers, true))
+  register('download', ({host}) => transfer(host, transfers, false))
+  register('uploadFolder', ({host}) => transfer(host, transfers, true, true))
+  register('downloadFolder', ({host}) => transfer(host, transfers, false, true))
+  register('repeatTransfer', ({host}) => transfer(host, transfers))
   register('add', () => save())
   register('edit', item => save(item.host))
   register('remove', async ({host}) => {

@@ -2,7 +2,7 @@
   "name": "ssh-sessions",
   "displayName": "SSH Sessions",
   "publisher": "local-tools",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Save SSH hosts and manage integrated SSH terminals from Explorer.",
   "engines": {
     "vscode": "^1.85.0"
@@ -96,6 +96,21 @@
         "title": "Save Session Host",
         "category": "SSH Sessions",
         "icon": "$(save)"
+      },
+      {
+        "command": "sshSessions.uploadFolder",
+        "title": "Upload Folder via SCP…",
+        "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.downloadFolder",
+        "title": "Download Folder via SCP…",
+        "category": "SSH Sessions"
+      },
+      {
+        "command": "sshSessions.repeatTransfer",
+        "title": "Repeat Last SCP Transfer…",
+        "category": "SSH Sessions"
       }
     ],
     "menus": {
@@ -171,6 +186,21 @@
           "command": "sshSessions.connect",
           "when": "view == sshSessions && viewItem == session",
           "group": "manage@2"
+        },
+        {
+          "command": "sshSessions.uploadFolder",
+          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "group": "transfer@3"
+        },
+        {
+          "command": "sshSessions.downloadFolder",
+          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "group": "transfer@4"
+        },
+        {
+          "command": "sshSessions.repeatTransfer",
+          "when": "view == sshSessions && (viewItem == host || viewItem == session)",
+          "group": "transfer@5"
         }
       ],
       "commandPalette": [
@@ -204,6 +234,18 @@
         },
         {
           "command": "sshSessions.saveHost",
+          "when": "false"
+        },
+        {
+          "command": "sshSessions.uploadFolder",
+          "when": "false"
+        },
+        {
+          "command": "sshSessions.downloadFolder",
+          "when": "false"
+        },
+        {
+          "command": "sshSessions.repeatTransfer",
           "when": "false"
         }
       ]

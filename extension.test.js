@@ -181,3 +181,52 @@ test('find, save, duplicate and switch SSH sessions without reconnecting', async
   assert.equal(first.terminal.shows, 1)
   api.window.createTerminal = createTerminal
 })
+
+test('SCP folder transfers repeat per host and always require confirmation', async () => {
+  const launched = []
+  const item = {host:{target:'user@::1', port:'2222'}}
+  let allow = true
+  api.window.showOpenDialog = opts => {
+    assert.ok(opts.canSelectFolders && !opts.canSelectFiles)
+    return [{scheme:'file',fsPath:'/tmp/my folder'}]
+  }
+  api.window.showWarningMessage = (_, opts, action) => {
+    assert.match(opts.detail,/hidden files/)
+    return allow ? action : undefined
+  }
+  api.window.createTerminal = opts => ({show: () => launched.push(opts.shellArgs)})
+  inputs.push('/srv/data/')
+  await actions.uploadFolder(item)
+  assert.deepEqual(launched[0],['-P','2222','-r','--','/tmp/my folder','user@[::1]:/srv/data/.'])
+  await actions.repeatTransfer(item)
+  assert.deepEqual(launched[1],launched[0])
+  await actions.repeatTransfer({host:{target:'user@::1',port:'22'}})
+  allow = false
+  await actions.repeatTransfer(item)
+  assert.equal(launched.length,2)
+  for (const bad of ['/', '.', '../config','dir/*','dir/.'])
+    assert.throws(()=>ext.scpArgs(item.host,'/tmp',bad,false,true))
+})
+
+test('recursive SCP merges changes twice without nesting or deleting extras', {skip:!fs.existsSync(server)}, t => {
+  const dir = fs.mkdtempSync('/tmp/scp-folders-')
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}))
+  const source = dir+'/source folder'
+  const remote = dir+'/remote'
+  const local = dir+'/download'
+  fs.mkdirSync(source+'/nested',{recursive:true})
+  fs.mkdirSync(remote)
+  fs.mkdirSync(local)
+  for (const data of ['first','second revision']) {
+    fs.writeFileSync(source+'/nested/file name',data)
+    for (const upload of [true,false]) {
+      const args = ext.scpArgs({target:'test',port:''},upload?source:local,
+        upload?remote:remote+'/source folder/',upload,true)
+      require('node:child_process').execFileSync('scp',['-D',server,...args])
+    }
+    assert.equal(fs.readFileSync(local+'/source folder/nested/file name','utf8'),data)
+    if (data==='first') fs.writeFileSync(local+'/source folder/extra','keep')
+  }
+  assert.equal(fs.readFileSync(local+'/source folder/extra','utf8'),'keep')
+  assert.ok(!fs.existsSync(remote+'/source folder/source folder'))
+})
