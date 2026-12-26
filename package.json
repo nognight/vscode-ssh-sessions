@@ -2,7 +2,7 @@
   "name": "ssh-sessions",
   "displayName": "SSH Sessions",
   "publisher": "local-tools",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Save SSH hosts and manage integrated SSH terminals from Explorer.",
   "engines": {
     "vscode": "^1.85.0"

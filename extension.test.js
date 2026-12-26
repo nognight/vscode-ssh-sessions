@@ -66,6 +66,7 @@ test('SCP endpoints, custom ports and unsafe remote paths', () => {
 })
 
 test('SCP actions respect cancellation and preserve spaces', async () => {
+  ext.activate({subscriptions:[],globalState:{get:()=>[]}})
   api.env = {}
   api.Uri = {file: fsPath => ({scheme:'file',fsPath})}
   const local = api.Uri.file('/tmp/file name')
@@ -190,6 +191,8 @@ test('find, save, duplicate and switch SSH sessions without reconnecting', async
 test('SCP folder transfers repeat per host and always require confirmation', async () => {
   const launched = []
   const item = {host:{target:'user@::1', port:'2222'}}
+  ext.activate({subscriptions:[],globalState:{get:()=>[]}})
+  api.window.showInformationMessage = () => {}
   let allow = true
   api.window.showOpenDialog = opts => {
     assert.ok(opts.canSelectFolders && !opts.canSelectFiles)
@@ -459,4 +462,58 @@ test('rsync skips unchanged data and preserves destination-only files', t => {
   fs.mkdirSync(dir+'/out')
   sync({...plan,remote:copy,local:dir+'/out',upload:false})
   assert.equal(fs.readFileSync(dir+'/out/local files/a','utf8'),'updated content')
+})
+
+test('manual reconnect replaces only one pending retry on the same route', t => {
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  const terminals = []
+  api.workspace.getConfiguration = getConfiguration
+  api.window.createTerminal = opts => {
+    const terminal = {...opts,show(){},exitStatus:{code:255,reason:2}}
+    terminals.push(terminal)
+    return terminal
+  }
+  ext.activate({subscriptions:[],globalState:{get:()=>[]}})
+  const host = {target:'dev',port:'22'}
+  const routed = {...host,jump:{target:'gateway',port:''}}
+  actions.connect({host})
+  actions.connect({host:routed})
+  t.mock.timers.tick(61000)
+  terminals.forEach(terminal => closed(terminal))
+  actions.connect({host:{...host,port:'022'}})
+  t.mock.timers.tick(10000)
+  assert.equal(terminals.length,4)
+  assert.ok(terminals.at(-1).shellArgs.includes('gateway'))
+  assert.equal(tree.getChildren().length,2)
+})
+
+test('a stale edit cannot restore a removed host', async () => {
+  const original = {target:'dev',port:''}
+  let saved = [original]
+  api.window.showInformationMessage = () => {}
+  ext.activate({subscriptions:[],globalState:{
+    get:()=>saved, update:(_,list)=>{saved=list}
+  }})
+  const item = tree.getChildren()[0]
+  saved = []
+  inputs.push('changed','22')
+  await actions.edit(item)
+  assert.deepEqual(saved,[])
+})
+
+test('closing a session while the confirmation is open cancels its pending retry', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  api.workspace.getConfiguration = getConfiguration
+  api.window.createTerminal = opts => ({...opts,show(){},dispose(){},exitStatus:{code:255,reason:2}})
+  ext.activate({subscriptions:[],globalState:{get:()=>[]}})
+  actions.connect({host:{target:'dev',port:''}})
+  t.mock.timers.tick(61000)
+  const item = tree.getChildren()[0]
+  api.window.showWarningMessage = () => {
+    closed(item.terminal)
+    return 'Close Session'
+  }
+  await actions.close(item)
+  t.mock.timers.tick(10000)
+  assert.equal(tree.getChildren().length,0)
 })

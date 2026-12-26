@@ -327,6 +327,8 @@ function activate(context) {
     try { jumpArgs(host) } catch (error) { return window.showErrorMessage(error.message) }
     const list = hosts().slice()
     const index = previous ? list.findIndex(h => label(h) === label(previous)) : -1
+    if (previous && index < 0)
+      return window.showInformationMessage('This host changed or was removed. Reopen it to edit the current entry.')
     if (list.some((h, i) => i !== index && hostKey(h) === hostKey(host)))
       return window.showInformationMessage('This SSH host is already saved.')
     list[index < 0 ? list.length : index] = host
@@ -347,6 +349,17 @@ function activate(context) {
       shellArgs: [...keepalive, ...options(host, true), ...jumpArgs(host), ...(port ? ['-p', port] : []), target],
       isTransient: true
     })
+    // A manual replacement satisfies one pending retry for this exact route.
+    // Wait until terminal creation succeeds so a failed launch keeps the retry.
+    if (retryId === undefined && pending.size) {
+      const route = hostKey(host)
+      for (const retry of pending.values()) {
+        if (hostKey(retry.host) === route) {
+          cancelRetry(retry.id)
+          break
+        }
+      }
+    }
     sessions.set(terminal, {host, id, editor, retried: retryId !== undefined, started: Date.now()})
     refresh()
     if (!background) terminal.show()
@@ -492,11 +505,18 @@ function activate(context) {
   register('connect', item => { connect(item.host) })
   register('focus', item => item.terminal.show())
   register('close', async ({terminal}) => {
-    if (await window.showWarningMessage('Close ' + terminal.name + '? Running jobs may stop.',
-      {modal:true}, 'Close Session') === 'Close Session') {
-      const session = sessions.get(terminal)
-      if (session) session.closing = true
-      terminal.dispose()
+    const session = sessions.get(terminal)
+    if (!session) return
+    const answer = await window.showWarningMessage('Close ' + terminal.name + '? Running jobs may stop.',
+      {modal:true}, 'Close Session')
+    if (answer !== 'Close Session') return
+    // The old process may have exited or already reconnected during the dialog.
+    cancelRetry(session.id)
+    for (const [current, active] of sessions) {
+      if (active.id !== session.id) continue
+      active.closing = true
+      current.dispose()
+      break
     }
   })
 }
